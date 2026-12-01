@@ -1,10 +1,20 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "../lib/supabase";
 
 type Student = {
   id: number;
+  admission_no: string;
+  first_name: string;
+  last_name: string;
+  gender: string;
+  phone: string | null;
+  status: string;
+};
+
+type StudentForm = {
   admission_no: string;
   first_name: string;
   last_name: string;
@@ -13,7 +23,7 @@ type Student = {
   status: string;
 };
 
-const emptyForm = {
+const emptyForm: StudentForm = {
   admission_no: "",
   first_name: "",
   last_name: "",
@@ -23,22 +33,37 @@ const emptyForm = {
 };
 
 export default function StudentsPage() {
-  const [students, setStudents] = useState<Student[]>([
-    {
-      id: 1,
-      admission_no: "123",
-      first_name: "Abdiqani",
-      last_name: "Mahamed Hassan",
-      gender: "Male",
-      phone: "4568008",
-      status: "Active",
-    },
-  ]);
-
+  const [students, setStudents] = useState<Student[]>([]);
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState<StudentForm>(emptyForm);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function loadStudents() {
+    setLoading(true);
+    setError("");
+
+    const { data, error } = await supabase
+      .from("students")
+      .select("id, admission_no, first_name, last_name, gender, phone, status")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      setError(error.message);
+    } else {
+      setStudents((data || []) as Student[]);
+    }
+
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    loadStudents();
+  }, []);
 
   const filtered = useMemo(
     () =>
@@ -53,6 +78,8 @@ export default function StudentsPage() {
   function openAddForm() {
     setEditingId(null);
     setForm(emptyForm);
+    setError("");
+    setSuccess("");
     setShowForm(true);
   }
 
@@ -63,48 +90,84 @@ export default function StudentsPage() {
       first_name: student.first_name,
       last_name: student.last_name,
       gender: student.gender,
-      phone: student.phone,
+      phone: student.phone || "",
       status: student.status,
     });
+    setError("");
+    setSuccess("");
     setShowForm(true);
   }
 
-  function saveStudent(e: React.FormEvent<HTMLFormElement>) {
+  async function saveStudent(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setSaving(true);
+    setError("");
+    setSuccess("");
 
-    if (editingId !== null) {
-      setStudents((previous) =>
-        previous.map((student) =>
-          student.id === editingId
-            ? { ...form, id: editingId }
-            : student
-        )
-      );
-    } else {
-      setStudents((previous) => [
-        ...previous,
-        { ...form, id: Date.now() },
-      ]);
+    const studentData = {
+      admission_no: form.admission_no.trim(),
+      first_name: form.first_name.trim(),
+      last_name: form.last_name.trim(),
+      gender: form.gender,
+      phone: form.phone.trim() || null,
+      status: form.status,
+    };
+
+    const result =
+      editingId !== null
+        ? await supabase
+            .from("students")
+            .update(studentData)
+            .eq("id", editingId)
+        : await supabase
+            .from("students")
+            .insert([studentData]);
+
+    if (result.error) {
+      setError(result.error.message);
+      setSaving(false);
+      return;
     }
 
     setForm(emptyForm);
     setEditingId(null);
     setShowForm(false);
+    setSuccess(
+      editingId !== null
+        ? "Student updated successfully."
+        : "Student registered successfully."
+    );
+
+    await loadStudents();
+    setSaving(false);
   }
 
-  function deleteStudent(id: number) {
-    if (confirm("Are you sure you want to delete this student?")) {
-      setStudents((previous) =>
-        previous.filter((student) => student.id !== id)
-      );
+  async function deleteStudent(id: number) {
+    if (!confirm("Are you sure you want to delete this student?")) {
+      return;
     }
+
+    setError("");
+    setSuccess("");
+
+    const { error } = await supabase
+      .from("students")
+      .delete()
+      .eq("id", id);
+
+    if (error) {
+      setError(error.message);
+      return;
+    }
+
+    setSuccess("Student deleted successfully.");
+    await loadStudents();
   }
 
   return (
     <main className="min-h-screen bg-slate-50 p-5 text-slate-900 md:p-8">
       <div className="mx-auto max-w-7xl">
 
-        {/* HEADER */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
             <a href="/" className="text-sm text-green-700 hover:underline">
@@ -128,7 +191,18 @@ export default function StudentsPage() {
           </button>
         </div>
 
-        {/* STATISTICS */}
+        {error && (
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            Error: {error}
+          </div>
+        )}
+
+        {success && (
+          <div className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-700">
+            {success}
+          </div>
+        )}
+
         <div className="mb-6 grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl bg-white p-5 shadow-sm">
             <p className="text-slate-500">Total Students</p>
@@ -152,7 +226,6 @@ export default function StudentsPage() {
           </div>
         </div>
 
-        {/* ADD / UPDATE FORM */}
         {showForm && (
           <form
             onSubmit={saveStudent}
@@ -165,20 +238,21 @@ export default function StudentsPage() {
             </h2>
 
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-
               {[
                 ["admission_no", "Admission Number"],
                 ["first_name", "First Name"],
                 ["last_name", "Last Name"],
                 ["phone", "Phone Number"],
               ].map(([key, label]) => (
-                <label key={key} className="text-sm font-medium text-slate-700">
+                <label
+                  key={key}
+                  className="text-sm font-medium text-slate-700"
+                >
                   {label}
-
                   <input
-                    required
+                    required={key !== "phone"}
                     type="text"
-                    value={form[key as keyof typeof form]}
+                    value={form[key as keyof StudentForm]}
                     onChange={(e) =>
                       setForm({ ...form, [key]: e.target.value })
                     }
@@ -189,7 +263,6 @@ export default function StudentsPage() {
 
               <label className="text-sm font-medium text-slate-700">
                 Gender
-
                 <select
                   required
                   value={form.gender}
@@ -206,7 +279,6 @@ export default function StudentsPage() {
 
               <label className="text-sm font-medium text-slate-700">
                 Status
-
                 <select
                   value={form.status}
                   onChange={(e) =>
@@ -220,16 +292,17 @@ export default function StudentsPage() {
               </label>
             </div>
 
-            {/* FORM BUTTONS */}
             <div className="mt-6 flex flex-wrap gap-3">
-
               <button
                 type="submit"
-                className="rounded-xl bg-green-700 px-6 py-3 font-semibold text-white hover:bg-green-800"
+                disabled={saving}
+                className="rounded-xl bg-green-700 px-6 py-3 font-semibold text-white hover:bg-green-800 disabled:opacity-50"
               >
-                {editingId !== null
-                  ? "Update Student"
-                  : "Save Student"}
+                {saving
+                  ? "Saving..."
+                  : editingId !== null
+                    ? "Update Student"
+                    : "Save Student"}
               </button>
 
               <button
@@ -243,14 +316,11 @@ export default function StudentsPage() {
               >
                 Cancel
               </button>
-
             </div>
           </form>
         )}
 
-        {/* STUDENT TABLE */}
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
-
           <div className="flex flex-wrap items-center justify-between gap-4 border-b p-5">
             <h2 className="font-bold text-slate-800">
               All Students
@@ -266,7 +336,6 @@ export default function StudentsPage() {
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm text-slate-900">
-
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
                   <th className="p-4">Admission No.</th>
@@ -279,72 +348,74 @@ export default function StudentsPage() {
               </thead>
 
               <tbody>
-                {filtered.map((student) => (
-                  <tr key={student.id} className="border-t hover:bg-slate-50">
-
-                    <td className="p-4">
-                      {student.admission_no}
-                    </td>
-
-                    <td className="p-4 font-semibold">
-                      {student.first_name} {student.last_name}
-                    </td>
-
-                    <td className="p-4">
-                      {student.gender}
-                    </td>
-
-                    <td className="p-4">
-                      {student.phone}
-                    </td>
-
-                    <td className="p-4">
-                      <span
-                        className={`rounded-full px-3 py-1 ${
-                          student.status === "Active"
-                            ? "bg-green-100 text-green-800"
-                            : "bg-orange-100 text-orange-800"
-                        }`}
-                      >
-                        {student.status}
-                      </span>
-                    </td>
-
-                    <td className="p-4">
-                      <div className="flex items-center gap-3">
-
-                        <button
-                          onClick={() => editStudent(student)}
-                          className="font-semibold text-blue-600 hover:underline"
-                        >
-                          Edit
-                        </button>
-
-                        <button
-                          onClick={() => deleteStudent(student.id)}
-                          className="font-semibold text-red-600 hover:underline"
-                        >
-                          Delete
-                        </button>
-
-                      </div>
-                    </td>
-
-                  </tr>
-                ))}
-
-                {filtered.length === 0 && (
+                {loading ? (
                   <tr>
-                    <td
-                      colSpan={6}
-                      className="p-12 text-center text-slate-400"
-                    >
-                      No students found. Add your first student.
+                    <td colSpan={6} className="p-12 text-center text-slate-400">
+                      Loading students...
                     </td>
                   </tr>
+                ) : (
+                  <>
+                    {filtered.map((student) => (
+                      <tr
+                        key={student.id}
+                        className="border-t hover:bg-slate-50"
+                      >
+                        <td className="p-4">{student.admission_no}</td>
+
+                        <td className="p-4 font-semibold">
+                          {student.first_name} {student.last_name}
+                        </td>
+
+                        <td className="p-4">{student.gender}</td>
+
+                        <td className="p-4">{student.phone || "-"}</td>
+
+                        <td className="p-4">
+                          <span
+                            className={`rounded-full px-3 py-1 ${
+                              student.status === "Active"
+                                ? "bg-green-100 text-green-800"
+                                : "bg-orange-100 text-orange-800"
+                            }`}
+                          >
+                            {student.status}
+                          </span>
+                        </td>
+
+                        <td className="p-4">
+                          <div className="flex items-center gap-3">
+                            <button
+                              onClick={() => editStudent(student)}
+                              className="font-semibold text-blue-600 hover:underline"
+                            >
+                              Edit
+                            </button>
+
+                            <button
+                              onClick={() => deleteStudent(student.id)}
+                              className="font-semibold text-red-600 hover:underline"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+
+                    {filtered.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="p-12 text-center text-slate-400"
+                        >
+                          No students found. Add your first student.
+                        </td>
+                      </tr>
+                    )}
+                  </>
                 )}
               </tbody>
-
             </table>
           </div>
         </section>
@@ -352,7 +423,6 @@ export default function StudentsPage() {
         <p className="mt-5 text-center text-xs text-slate-400">
           AL-RAXMA School Management System
         </p>
-
       </div>
     </main>
   );
